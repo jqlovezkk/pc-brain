@@ -259,26 +259,21 @@ class PCBrain:
             if not await self.initialize():
                 logger.error("初始化失败，无法启动")
                 return
-        
+
         # 标记运行状态
         self.state.update_state("status", "running")
-        
-        # 欢迎语
-        await self.event_bus.emit("speak", {
-            "text": "你好！我是小脑，你的AI助手。很高兴为你服务！",
-            "emotion": "happy"
-        })
-        
+
         logger.info("🧠 PC Brain已就绪，等待输入...")
-        
-        # 主循环
+
+        # 主循环（使用 graceful shutdown 标志）
+        self._running = True
         save_counter = 0
         loop_interval = self.config.get("loop_interval", 5)  # 可配置的循环间隔
         save_interval = self.config.get("save_interval", 60)  # 可配置的保存间隔
-        save_cycle = save_interval // loop_interval  # 计算保存周期
-        
+        save_cycle = max(1, save_interval // loop_interval)  # 计算保存周期，至少为1
+
         try:
-            while self.state.get_state("status") == "running":
+            while self._running and self.state.get_state("status") == "running":
                 try:
                     # 情绪衰减
                     self.emotion.decay()
@@ -291,7 +286,7 @@ class PCBrain:
 
                     # 等待配置的间隔时间
                     await asyncio.sleep(loop_interval)
-                    
+
                 except Exception as e:
                     # 主循环内部异常不应导致系统退出
                     logger.error(f"主循环异常: {e}")
@@ -299,12 +294,21 @@ class PCBrain:
                     # 继续运行，不退出循环
                     await asyncio.sleep(1)  # 短暂等待后继续
 
+        except asyncio.CancelledError:
+            logger.info("主循环被取消")
         except KeyboardInterrupt:
             logger.info("收到停止信号")
         except Exception as e:
             logger.error(f"主循环被中断: {e}")
         finally:
+            self._running = False
             await self.shutdown()
+
+    async def stop(self) -> None:
+        """优雅停止PC大脑（graceful shutdown）"""
+        logger.info("🛑 收到停止请求...")
+        self._running = False
+        self.state.update_state("status", "shutting_down")
     
     async def shutdown(self) -> None:
         """关闭PC大脑"""

@@ -816,26 +816,84 @@
             });
         });
 
-        // ===== WebSocket连接 =====
+        // ===== WebSocket连接（带指数退避自动重连） =====
+        let wsReconnectTimer = null;
+        let wsReconnectAttempts = 0;
+        const WS_MAX_RECONNECT = 10;       // 最大重连次数
+        const WS_BASE_DELAY = 2000;       // 初始重连延迟 2s
+        const WS_MAX_DELAY = 30000;       // 最大重连延迟 30s
+
         function connectWebSocket() {
+            // 清理旧的重连定时器
+            if (wsReconnectTimer) {
+                clearTimeout(wsReconnectTimer);
+                wsReconnectTimer = null;
+            }
+
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
             ws.onopen = () => {
-                console.log('WebSocket已连接');
+                console.log('✅ WebSocket已连接');
+                wsReconnectAttempts = 0;  // 重置重连计数
+                updateWsStatusIndicator('connected');
                 // 订阅状态更新
                 ws.send(JSON.stringify({ type: 'subscribe_status' }));
             };
 
             ws.onmessage = (event) => {
-                const data = JSON.parse(event.data);
-                handleWebSocketMessage(data);
+                try {
+                    const data = JSON.parse(event.data);
+                    handleWebSocketMessage(data);
+                } catch (e) {
+                    console.warn('WebSocket消息解析失败:', e);
+                }
             };
 
-            ws.onclose = () => {
-                console.log('WebSocket已断开，5秒后重连...');
-                setTimeout(connectWebSocket, 5000);
+            ws.onclose = (event) => {
+                console.log(`⚠️ WebSocket已断开 (code: ${event.code})`);
+                updateWsStatusIndicator('disconnected');
+
+                if (wsReconnectAttempts < WS_MAX_RECONNECT) {
+                    // 指数退避：2s → 4s → 8s → 16s → 30s（上限）
+                    const delay = Math.min(WS_BASE_DELAY * Math.pow(2, wsReconnectAttempts), WS_MAX_DELAY);
+                    wsReconnectAttempts++;
+                    updateWsStatusIndicator('reconnecting', wsReconnectAttempts, delay);
+                    console.log(`🔄 ${delay/1000}s 后重连 (${wsReconnectAttempts}/${WS_MAX_RECONNECT})...`);
+                    wsReconnectTimer = setTimeout(connectWebSocket, delay);
+                } else {
+                    console.error(`❌ WebSocket重连已达最大次数 (${WS_MAX_RECONNECT})，停止重连`);
+                    updateWsStatusIndicator('failed');
+                }
             };
+
+            ws.onerror = (error) => {
+                console.error('WebSocket错误:', error);
+                updateWsStatusIndicator('error');
+            };
+        }
+
+        /**
+         * 更新 WebSocket 状态指示器（在仪表盘显示连接状态）
+         */
+        function updateWsStatusIndicator(status, attempt = 0, delay = 0) {
+            let indicator = document.getElementById('ws-status-indicator');
+            if (!indicator) {
+                // 如果页面没有指示器元素，仅在控制台输出
+                return;
+            }
+
+            const statusMap = {
+                'connected':    { text: '🟢 已连接', class: 'status-connected' },
+                'disconnected': { text: '🔴 已断开', class: 'status-disconnected' },
+                'reconnecting': { text: `🟡 重连中... (${attempt})`, class: 'status-reconnecting' },
+                'error':        { text: '🟠 连接错误', class: 'status-error' },
+                'failed':       { text: '⛔ 重连失败', class: 'status-failed' }
+            };
+
+            const info = statusMap[status] || statusMap['disconnected'];
+            indicator.textContent = info.text;
+            indicator.className = info.class;
         }
 
         function handleWebSocketMessage(data) {

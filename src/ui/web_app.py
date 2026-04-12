@@ -46,27 +46,24 @@ if src_dir not in sys.path:
 from core.brain import PCBrain
 from core.event_bus import EventBus
 
-# 配置日志：同时输出到控制台和文件
-LOG_DIR = PROJECT_ROOT / "data"
-LOG_DIR.mkdir(exist_ok=True)
-LOG_FILE = LOG_DIR / "pc_brain.log"
-
+# 配置日志：仅控制台输出（文件日志由 start.py 统一处理，避免重复写入）
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s | %(levelname)-8s | %(name)s | %(message)s',
-    handlers=[
-        logging.StreamHandler(),  # 控制台
-        logging.FileHandler(LOG_FILE, encoding='utf-8', mode='a')  # 文件
-    ]
+    handlers=[logging.StreamHandler()]
 )
 logger = logging.getLogger("PCBrainWeb")
 
 # ============ 生命周期管理 ============
 
+# 跟踪 brain_instance 的来源：False = 由本模块创建，True = 由 start.py 注入
+_is_injected = False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """启动时初始化PC Brain"""
-    global brain_instance
+    global brain_instance, _is_injected
 
     logger.info("🌐 启动PC Brain Web服务...")
 
@@ -78,18 +75,23 @@ async def lifespan(app: FastAPI):
         brain_instance = PCBrain(config)
         await brain_instance.initialize()
         asyncio.create_task(brain_instance.start())
+        _is_injected = False  # 本模块创建
     else:
         # 复用模式：实例已由 start.py 创建
         logger.info("♻️  复用模式：PC Brain实例已由启动脚本注入")
+        _is_injected = True  # 外部注入
 
     logger.info("✅ PC Brain已启动")
 
     yield
 
-    # 关闭时清理资源
-    if brain_instance:
+    # 关闭时清理资源：仅当实例由本模块创建时才 shutdown
+    # 外部注入的实例由 start.py 的 finally 块负责关闭
+    if brain_instance is not None and not _is_injected:
         await brain_instance.shutdown()
-    logger.info("👋 PC Brain已关闭")
+        logger.info("👋 PC Brain已关闭")
+    elif _is_injected:
+        logger.info("👋 PC Brain由启动脚本负责关闭")
 
 
 # 创建FastAPI应用
@@ -100,10 +102,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS配置
+# CORS配置：动态读取环境变量，支持端口变化
+_cors_origins = os.environ.get("PCBRAIN_CORS_ORIGINS", "http://localhost:8080,http://127.0.0.1:8080")
+allowed_origins = [o.strip() for o in _cors_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:8080", "http://127.0.0.1:8080"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -187,15 +192,6 @@ def load_config() -> Dict[str, Any]:
         config["sensors"] = []
 
     return config
-
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    """关闭时清理资源"""
-    global brain_instance
-    if brain_instance:
-        await brain_instance.shutdown()
-    logger.info("👋 PC Brain已关闭")
 
 
 # ============ 静态文件 ============
@@ -587,22 +583,44 @@ async def handle_chat_message(user_text: str) -> Dict[str, Any]:
     }
 
 
-async def push_status_loop(websocket: WebSocket):
-    """循环推送状态到WebSocket"""
+async def push_status_loop(websocket: WebSocket, interval: float = 2.0):
+    """循环推送状态到WebSocket（带断连检测）"""
+    push_count = 0
+    max_failures = 3
+    consecutive_failures = 0
+
     try:
-        while True:
-            if brain_instance:
-                status = brain_instance.get_status()
-                await websocket.send_json({
-                    "type": "status_update",
-                    "data": status,
-                    "timestamp": datetime.now().isoformat()
-                })
-            await asyncio.sleep(2)  # 每2秒推送一次
+        while consecutive_failures < max_failures:
+            try:
+                if brain_instance:
+                    status = brain_instance.get_status()
+                    await websocket.send_json({
+                        "type": "status_update",
+                        "data": status,
+                        "timestamp": datetime.now().isoformat()
+                    })
+                    consecutive_failures = 0  # 重置失败计数
+                    push_count += 1
+
+                await asyncio.sleep(interval)
+
+            except RuntimeError:
+                # WebSocket 已关闭
+                logger.debug("Status push: WebSocket已关闭")
+                break
+            except Exception as e:
+                consecutive_failures += 1
+                if consecutive_failures >= max_failures:
+                    logger.warning(f"Status push: 连续{max_failures}次失败，退出推送循环")
+                    raise
+                logger.debug(f"Status push 失败 ({consecutive_failures}/{max_failures}): {e}")
+                await asyncio.sleep(1)  # 短暂等待
+
     except asyncio.CancelledError:
+        logger.debug(f"Status push loop 取消 (已推送 {push_count} 次)")
         raise
     except Exception as e:
-        logger.debug(f"Status push loop ended: {e}")
+        logger.debug(f"Status push loop 结束: {e}")
 
 
 # ============ 广播函数 ============
