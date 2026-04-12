@@ -52,17 +52,48 @@ logging.basicConfig(
 )
 logger = logging.getLogger("PCBrainWeb")
 
+# ============ 生命周期管理 ============
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """启动时初始化PC Brain"""
+    global brain_instance
+
+    logger.info("🌐 启动PC Brain Web服务...")
+
+    # 从配置文件加载配置
+    config = load_config()
+
+    # 创建并初始化大脑
+    brain_instance = PCBrain(config)
+    await brain_instance.initialize()
+
+    # 启动大脑主循环（后台任务）
+    # brain.start() 内部会检测是否已初始化，避免重复初始化
+    asyncio.create_task(brain_instance.start())
+
+    logger.info("✅ PC Brain已启动")
+
+    yield
+
+    # 关闭时清理资源
+    if brain_instance:
+        await brain_instance.shutdown()
+    logger.info("👋 PC Brain已关闭")
+
+
 # 创建FastAPI应用
 app = FastAPI(
     title="PC Brain Web UI",
     description="AI大脑管理界面和对话系统",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 # CORS配置
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:8080", "http://127.0.0.1:8080"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -95,26 +126,7 @@ class MemoryAction(BaseModel):
     memory_id: Optional[str] = None
 
 
-# ============ 生命周期管理 ============
-
-@app.on_event("startup")
-async def startup_event():
-    """启动时初始化PC Brain"""
-    global brain_instance
-
-    logger.info("🌐 启动PC Brain Web服务...")
-
-    # 从配置文件加载配置
-    config = load_config()
-
-    # 创建并初始化大脑
-    brain_instance = PCBrain(config)
-    await brain_instance.initialize()
-
-    # 启动大脑主循环（后台任务）
-    asyncio.create_task(brain_instance.start())
-
-    logger.info("✅ PC Brain已启动")
+# ============ 生命周期管理（已在 lifespan 中处理） ============
 
 
 def load_config() -> Dict[str, Any]:
@@ -265,10 +277,15 @@ async def get_config():
         with open(hardware_file, 'r', encoding='utf-8') as f:
             hardware_config = yaml.safe_load(f) or {}
 
+    # 脱敏：隐藏 API Key
+    brain_config = brain_instance.config.copy()
+    if "ai" in brain_config and "api_key" in brain_config["ai"]:
+        brain_config["ai"]["api_key"] = "***REDACTED***"
+
     return JSONResponse({
         "soul": soul_config,
         "hardware": hardware_config,
-        "brain": brain_instance.config
+        "brain": brain_config
     })
 
 
@@ -303,6 +320,9 @@ async def get_logs(lines: int = 100):
 
     if not log_file.exists():
         return JSONResponse({"logs": []})
+
+    # 限制最大读取行数，防止内存溢出
+    lines = min(lines, 2000)
 
     with open(log_file, 'r', encoding='utf-8') as f:
         all_lines = f.readlines()
@@ -511,8 +531,10 @@ async def push_status_loop(websocket: WebSocket):
                     "timestamp": datetime.now().isoformat()
                 })
             await asyncio.sleep(2)  # 每2秒推送一次
-    except:
-        pass
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.debug(f"Status push loop ended: {e}")
 
 
 # ============ 广播函数 ============

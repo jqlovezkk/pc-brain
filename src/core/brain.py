@@ -250,11 +250,15 @@ class PCBrain:
     async def start(self) -> None:
         """启动PC大脑"""
         logger.info("🧠 PC Brain启动中...")
-        
-        # 初始化
-        if not await self.initialize():
-            logger.error("初始化失败，无法启动")
-            return
+
+        # 如果已经初始化过，跳过
+        if self.state.get_state("status") == "ready":
+            logger.info("⏭️ 已初始化，跳过重复初始化")
+        else:
+            # 初始化
+            if not await self.initialize():
+                logger.error("初始化失败，无法启动")
+                return
         
         # 标记运行状态
         self.state.update_state("status", "running")
