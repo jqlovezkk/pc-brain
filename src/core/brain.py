@@ -273,22 +273,36 @@ class PCBrain:
         
         # 主循环
         save_counter = 0
+        loop_interval = self.config.get("loop_interval", 5)  # 可配置的循环间隔
+        save_interval = self.config.get("save_interval", 60)  # 可配置的保存间隔
+        save_cycle = save_interval // loop_interval  # 计算保存周期
+        
         try:
             while self.state.get_state("status") == "running":
-                # 情绪衰减（每5秒）
-                self.emotion.decay()
-                
-                # 状态保存（每60秒，即12次循环）
-                save_counter += 1
-                if save_counter % 12 == 0:
-                    self.state.save_state("data/state.json")
-                    logger.debug("状态已自动保存")
-                
-                # 等待5秒
-                await asyncio.sleep(5)
-                
+                try:
+                    # 情绪衰减
+                    self.emotion.decay()
+
+                    # 状态保存（按配置的间隔）
+                    save_counter += 1
+                    if save_counter % save_cycle == 0:
+                        self.state.save_state("data/state.json")
+                        logger.debug("状态已自动保存")
+
+                    # 等待配置的间隔时间
+                    await asyncio.sleep(loop_interval)
+                    
+                except Exception as e:
+                    # 主循环内部异常不应导致系统退出
+                    logger.error(f"主循环异常: {e}")
+                    logger.exception("详细错误信息:")
+                    # 继续运行，不退出循环
+                    await asyncio.sleep(1)  # 短暂等待后继续
+
         except KeyboardInterrupt:
             logger.info("收到停止信号")
+        except Exception as e:
+            logger.error(f"主循环被中断: {e}")
         finally:
             await self.shutdown()
     
@@ -300,14 +314,59 @@ class PCBrain:
 
         # 关闭感知层
         logger.info("📡 关闭感知层...")
-        if self.sensors:
-            await self.sensors.close_all()
+        if self.stt:
+            try:
+                await self.stt.close() if hasattr(self.stt, 'close') else None
+            except Exception as e:
+                logger.error(f"关闭STT引擎失败: {e}")
+        
         if self.vision:
-            await self.vision.release()
+            try:
+                await self.vision.release()
+            except Exception as e:
+                logger.error(f"关闭视觉引擎失败: {e}")
+        
+        if self.sensors:
+            try:
+                await self.sensors.close_all()
+            except Exception as e:
+                logger.error(f"关闭传感器管理器失败: {e}")
+
+        # 关闭认知层
+        logger.info("🧠 关闭认知层...")
+        if self.memory:
+            try:
+                self.memory._save_to_disk()
+            except Exception as e:
+                logger.error(f"保存记忆失败: {e}")
+        
+        if self.emotion:
+            try:
+                self.emotion.reset()
+            except Exception as e:
+                logger.error(f"重置情绪引擎失败: {e}")
+
+        # 关闭表达层
+        logger.info("🗣️ 关闭表达层...")
+        if self.tts_engine:
+            try:
+                await self.tts_engine.close() if hasattr(self.tts_engine, 'close') else None
+            except Exception as e:
+                logger.error(f"关闭TTS引擎失败: {e}")
+
+        # 关闭事件总线
+        if self.event_bus:
+            try:
+                self.event_bus.clear_history()
+            except Exception as e:
+                logger.error(f"清理事件总线失败: {e}")
 
         # 保存状态
-        self.state.save_state("data/state.json")
-        self.memory._save_to_disk()
+        logger.info("💾 保存系统状态...")
+        try:
+            self.state.save_state("data/state.json")
+        except Exception as e:
+            logger.error(f"保存状态失败: {e}")
 
         self.state.update_state("status", "stopped")
         logger.info("✅ PC Brain已关闭")

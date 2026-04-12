@@ -14,6 +14,7 @@ from typing import Dict, Any, Optional
 import logging
 import asyncio
 import os
+import tempfile
 
 logger = logging.getLogger(__name__)
 
@@ -168,22 +169,25 @@ class TTSEngine:
             logger.error(f"Kokoro合成失败: {e}")
             return False
     
-    async def _speak_edge_tts(self, text: str, 
+    async def _speak_edge_tts(self, text: str,
                               emotion: Optional[str] = None) -> bool:
         """使用Edge-TTS合成语音"""
+        temp_file = None
         try:
             import edge_tts
             import pygame
-            
-            temp_file = "temp_tts.mp3"
-            
+
+            # 使用 tempfile 生成唯一的临时文件名，避免并发冲突
+            with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as f:
+                temp_file = f.name
+
             communicate = edge_tts.Communicate(
                 text,
                 self._voice,
                 rate=self._rate
             )
             await communicate.save(temp_file)
-            
+
             # 播放
             pygame.mixer.init()
             pygame.mixer.music.load(temp_file)
@@ -191,15 +195,18 @@ class TTSEngine:
             while pygame.mixer.music.get_busy():
                 pygame.time.Clock().tick(10)
             pygame.mixer.quit()
-            
-            # 清理临时文件
-            if os.path.exists(temp_file):
-                os.remove(temp_file)
-            
+
             return True
         except Exception as e:
             logger.error(f"Edge-TTS合成失败: {e}")
             return False
+        finally:
+            # 确保清理临时文件
+            if temp_file and os.path.exists(temp_file):
+                try:
+                    os.remove(temp_file)
+                except Exception as e:
+                    logger.warning(f"清理临时文件失败: {e}")
     
     def _speak_pyttsx3(self, text: str) -> bool:
         """使用pyttsx3合成语音"""

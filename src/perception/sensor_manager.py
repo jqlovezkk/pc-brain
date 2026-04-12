@@ -353,7 +353,7 @@ class SensorManager:
         """
         self._config = config or {}
         self._sensors: Dict[str, BaseSensor] = {}
-        _event_callback: Optional[Callable] = None
+        self._event_callback: Optional[Callable] = None
         self._running = False
 
         logger.info("SensorManager初始化完成")

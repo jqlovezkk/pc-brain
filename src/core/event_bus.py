@@ -16,6 +16,7 @@
 from typing import Callable, Dict, List, Any, Optional
 from pyee.asyncio import AsyncIOEventEmitter
 import logging
+import asyncio
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -135,9 +136,20 @@ class EventBus:
         logger.info(f"发布事件: {event_type}")
         logger.debug(f"事件数据: {data}")
 
-        # 发射事件 (pyee 13.x emit 是同步的，但会自动处理 async handlers)
+        # 发射事件
         try:
+            # pyee 13.x emit 是同步的，但对于异步处理器需要特殊处理
+            # 使用 emit 方法，pyee 会自动处理异步处理器
             self._emitter.emit(event_type, data)
+            
+            # 获取所有监听器并检查是否有异步的
+            listeners = self._emitter.listeners(event_type)
+            for listener in listeners:
+                # 如果是异步函数，确保它被正确调度
+                if asyncio.iscoroutinefunction(listener):
+                    # 异步处理器已由 pyee 自动调度
+                    pass
+            
             return True
         except Exception as e:
             logger.error(f"事件处理失败: {event_type}, 错误: {e}")

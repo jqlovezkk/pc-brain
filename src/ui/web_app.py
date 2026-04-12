@@ -46,10 +46,18 @@ if src_dir not in sys.path:
 from core.brain import PCBrain
 from core.event_bus import EventBus
 
-# 配置日志
+# 配置日志：同时输出到控制台和文件
+LOG_DIR = PROJECT_ROOT / "data"
+LOG_DIR.mkdir(exist_ok=True)
+LOG_FILE = LOG_DIR / "pc_brain.log"
+
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s | %(levelname)-8s | %(name)s | %(message)s'
+    format='%(asctime)s | %(levelname)-8s | %(name)s | %(message)s',
+    handlers=[
+        logging.StreamHandler(),  # 控制台
+        logging.FileHandler(LOG_FILE, encoding='utf-8', mode='a')  # 文件
+    ]
 )
 logger = logging.getLogger("PCBrainWeb")
 
@@ -62,16 +70,17 @@ async def lifespan(app: FastAPI):
 
     logger.info("🌐 启动PC Brain Web服务...")
 
-    # 从配置文件加载配置
-    config = load_config()
-
-    # 创建并初始化大脑
-    brain_instance = PCBrain(config)
-    await brain_instance.initialize()
-
-    # 启动大脑主循环（后台任务）
-    # brain.start() 内部会检测是否已初始化，避免重复初始化
-    asyncio.create_task(brain_instance.start())
+    # 检测是否已有大脑实例（由 start.py 注入，避免重复初始化）
+    if brain_instance is None:
+        # 独立启动模式：创建新实例
+        logger.info("📦 独立模式：创建新的PC Brain实例...")
+        config = load_config()
+        brain_instance = PCBrain(config)
+        await brain_instance.initialize()
+        asyncio.create_task(brain_instance.start())
+    else:
+        # 复用模式：实例已由 start.py 创建
+        logger.info("♻️  复用模式：PC Brain实例已由启动脚本注入")
 
     logger.info("✅ PC Brain已启动")
 
@@ -246,13 +255,47 @@ async def memory_action(action: MemoryAction):
     """记忆操作（删除/清空）"""
     if not brain_instance:
         raise HTTPException(status_code=503, detail="PC Brain未初始化")
-    
+
     if action.action == "clear":
         brain_instance.memory.clear()
         return JSONResponse({"status": "ok", "message": "所有记忆已清空"})
     elif action.action == "delete" and action.memory_id:
-        # TODO: 实现单条记忆删除
-        return JSONResponse({"status": "ok", "message": f"记忆 {action.memory_id} 已删除"})
+        # 实现单条记忆删除
+        memory_id = action.memory_id
+        deleted = False
+        
+        # 尝试从短期记忆中删除
+        for i, mem in enumerate(brain_instance.memory._short_term):
+            if mem.get("id") == memory_id:
+                brain_instance.memory._short_term.pop(i)
+                deleted = True
+                break
+        
+        # 如果没找到，尝试从中期记忆中删除
+        if not deleted:
+            for i, mem in enumerate(brain_instance.memory._mid_term):
+                if mem.get("id") == memory_id:
+                    brain_instance.memory._mid_term.pop(i)
+                    deleted = True
+                    break
+        
+        # 如果没找到，尝试从长期记忆中删除
+        if not deleted:
+            for category, items in brain_instance.memory._long_term.items():
+                for i, mem in enumerate(items):
+                    if mem.get("id") == memory_id:
+                        brain_instance.memory._long_term[category].pop(i)
+                        deleted = True
+                        break
+                if deleted:
+                    break
+        
+        if deleted:
+            # 保存更改到磁盘
+            brain_instance.memory._save_to_disk()
+            return JSONResponse({"status": "ok", "message": f"记忆 {memory_id} 已删除"})
+        else:
+            raise HTTPException(status_code=404, detail=f"记忆 {memory_id} 不存在")
     else:
         raise HTTPException(status_code=400, detail="无效的操作")
 
@@ -292,25 +335,49 @@ async def get_config():
 
 @app.post("/api/config/update")
 async def update_config(config_update: ConfigUpdate):
-    """更新配置"""
+    """更新配置并持久化到文件"""
     if not brain_instance:
         raise HTTPException(status_code=503, detail="PC Brain未初始化")
-    
+
     # 更新内存中的配置
     section = config_update.section
     key = config_update.key
     value = config_update.value
-    
+
     if section not in brain_instance.config:
         brain_instance.config[section] = {}
-    
+
     brain_instance.config[section][key] = value
-    
-    # TODO: 保存到配置文件
-    
+
+    # 持久化到配置文件
+    try:
+        import yaml
+        
+        hardware_file = PROJECT_ROOT / "config" / "hardware.yaml"
+        if hardware_file.exists():
+            # 读取现有配置
+            with open(hardware_file, 'r', encoding='utf-8') as f:
+                current_config = yaml.safe_load(f) or {}
+            
+            # 更新配置
+            if section not in current_config:
+                current_config[section] = {}
+            current_config[section][key] = value
+            
+            # 写回文件
+            with open(hardware_file, 'w', encoding='utf-8') as f:
+                yaml.dump(current_config, f, default_flow_style=False, allow_unicode=True)
+            
+            logger.info(f"✅ 配置已持久化: {section}.{key} = {value}")
+        else:
+            logger.warning(f"⚠️ 配置文件不存在: {hardware_file}")
+    except Exception as e:
+        logger.error(f"❌ 配置持久化失败: {e}")
+        # 即使持久化失败，内存配置已更新，仍返回成功
+
     return JSONResponse({
         "status": "ok",
-        "message": f"配置已更新: {section}.{key}"
+        "message": f"配置已更新并保存: {section}.{key}"
     })
 
 

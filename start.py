@@ -21,10 +21,21 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 import argparse
 import logging
+from pathlib import Path
 
+# 创建日志目录
+LOG_DIR = PROJECT_ROOT / "data"
+LOG_DIR.mkdir(exist_ok=True)
+LOG_FILE = LOG_DIR / "pc_brain.log"
+
+# 配置日志：同时输出到控制台和文件
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s | %(levelname)-8s | %(name)s | %(message)s'
+    format='%(asctime)s | %(levelname)-8s | %(name)s | %(message)s',
+    handlers=[
+        logging.StreamHandler(),  # 控制台
+        logging.FileHandler(LOG_FILE, encoding='utf-8', mode='a')  # 文件
+    ]
 )
 logger = logging.getLogger("Launcher")
 
@@ -54,21 +65,55 @@ async def start_core_system():
     return brain
 
 
-async def start_web_ui():
-    """启动Web UI"""
+async def start_web_ui(brain_instance=None, preferred_port=8080):
+    """启动Web UI
+    
+    Args:
+        brain_instance: 已初始化的PCBrain实例（可选，避免重复初始化）
+        preferred_port: 首选端口
+    """
     import uvicorn
-    
+    import socket
+
     logger.info("🌐 启动Web UI服务...")
-    
+
+    # 如果已有大脑实例，注入到 web_app 模块，避免重复初始化
+    if brain_instance:
+        import src.ui.web_app as web_app_module
+        web_app_module.brain_instance = brain_instance
+        logger.info("✅ 复用已启动的PC Brain实例")
+
+    # 端口检测：如果占用则自动选择备用端口
+    port = preferred_port
+    max_retries = 5
+    for attempt in range(max_retries):
+        # 检测端口是否可用
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.bind(("0.0.0.0", port))
+            sock.close()
+            break  # 端口可用
+        except OSError:
+            sock.close()
+            port += 1  # 尝试下一个端口
+            if attempt == 0:
+                logger.warning(f"⚠️ 端口 {preferred_port} 已被占用，尝试备用端口...")
+    else:
+        logger.error(f"❌ 端口 {preferred_port}-{port} 均被占用，无法启动Web UI")
+        return None
+
+    if port != preferred_port:
+        logger.info(f"🔌 使用备用端口: {port}")
+
     # 配置uvicorn
     config = uvicorn.Config(
         "src.ui.web_app:app",
         host="0.0.0.0",
-        port=8080,
+        port=port,
         log_level="info",
         access_log=False
     )
-    
+
     server = uvicorn.Server(config)
     
     # 在后台启动
@@ -151,25 +196,31 @@ async def main():
     
     core = None
     web = None
-    
+    web_port = None
+
     try:
         # 启动核心系统
         if args.mode in ["core-only", "both"]:
             core = await start_core_system()
-        
-        # 启动Web UI
+
+        # 启动Web UI（传入大脑实例，避免重复初始化）
         if args.mode in ["web-only", "both"]:
-            web = await start_web_ui()
-        
+            web = await start_web_ui(brain_instance=core)
+            if web:
+                web_port = web.config.port
+
         print()
         print("=" * 60)
         print("✅ PC Brain 已就绪")
         print("=" * 60)
         print()
-        
-        if args.mode in ["web-only", "both"]:
-            print("📱 Web UI: http://localhost:8080")
-            print("🔌 API文档: http://localhost:8080/docs")
+
+        if args.mode in ["web-only", "both"] and web_port:
+            print(f"📱 Web UI: http://localhost:{web_port}")
+            print(f"🔌 API文档: http://localhost:{web_port}/docs")
+            print()
+        elif args.mode in ["web-only", "both"] and not web_port:
+            print("⚠️  Web UI启动失败")
             print()
         
         print("按 Ctrl+C 停止服务")

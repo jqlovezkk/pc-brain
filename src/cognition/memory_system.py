@@ -175,11 +175,21 @@ class MemorySystem:
         query_lower = query.lower()
         if query_lower in content:
             return True
-        
+
         # 检查关键词元数据
         keywords = metadata.get("keywords", [])
-        return any(q in content or content in q for q in query_lower.split() 
-                   for q in keywords)
+        query_words = query_lower.split()
+        
+        # 修复：避免变量重用，正确检查关键词匹配
+        for word in query_words:
+            if word in content:
+                return True
+            # 检查是否在关键词列表中
+            for keyword in keywords:
+                if word == keyword or keyword in content:
+                    return True
+        
+        return False
     
     def _rank_results(self, results: List[Dict[str, Any]], 
                       query: str) -> List[Dict[str, Any]]:
