@@ -75,25 +75,40 @@ class STTEngine:
         """初始化Sherpa-ONNX引擎"""
         try:
             import sherpa_onnx
-            
+
             model_path = self._config.get(
                 "sherpa_model_path",
                 "models/sherpa-onnx-sense-voice"
             )
-            
+
             if not os.path.exists(model_path):
                 logger.warning(f"Sherpa-ONNX模型不存在: {model_path}")
+                logger.info("运行以下命令下载模型:")
+                logger.info("   scripts\\download_stt_model.bat")
+                logger.info(f"   或手动下载: https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2025-09-09")
                 return False
-            
+
+            # 查找模型文件（支持 model.onnx 和 model.int8.onnx）
+            model_file = None
+            for candidate in ["model.onnx", "model.int8.onnx"]:
+                if os.path.exists(os.path.join(model_path, candidate)):
+                    model_file = os.path.join(model_path, candidate)
+                    break
+
+            if not model_file:
+                logger.error(f"模型文件不存在: {model_path}/model.onnx 或 model.int8.onnx")
+                logger.info("请运行 scripts\\download_stt_model.bat 重新下载模型")
+                return False
+
             # 创建识别器
             self._recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
-                model=f"{model_path}/model.int8.onnx",
+                model=model_file,
                 tokens=f"{model_path}/tokens.txt",
                 num_threads=self._config.get("threads", 2),
                 use_itn=True,
             )
-            
-            logger.info("Sherpa-ONNX引擎初始化成功")
+
+            logger.info("✅ Sherpa-ONNX引擎初始化成功")
             return True
         except ImportError:
             logger.error("sherpa-onnx未安装，请运行: pip install sherpa-onnx")

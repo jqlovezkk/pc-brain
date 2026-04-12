@@ -29,8 +29,10 @@ pygame>=2.5.0
 opencv-python-headless>=4.9.0
 pillow>=10.0.0
 
-# 向量数据库（待Phase 2添加）
-# faiss-cpu>=1.7.4
+# 向量数据库（Phase 2）
+chromadb>=0.4.22
+sentence-transformers>=2.2.2
+# faiss-cpu>=1.7.4  # 备选
 
 # 硬件控制
 RPi.GPIO>=0.7.1

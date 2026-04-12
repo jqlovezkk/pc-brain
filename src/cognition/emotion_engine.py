@@ -54,7 +54,7 @@ class EmotionEngine:
     
     def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
         """初始化情绪引擎
-        
+
         Args:
             config: 情绪配置字典
         """
@@ -62,19 +62,22 @@ class EmotionEngine:
         self._valence: float = 0.5  # 默认中性愉悦度
         self._arousal: float = 0.5  # 默认中性唤醒度
         self._decay_rate: float = self._config.get("decay_rate", 0.01)
-        
+        self._emotion_history: list = []  # 情绪历史记录
+        self._last_emotion: str = ""  # 上次情绪（用于检测转换）
+        self._emotion_stability: float = 1.0  # 情绪稳定性（0-1，越高越稳定）
+
         logger.info(f"EmotionEngine初始化完成，初始情绪: {self._get_current_emotion()}")
     
     async def update(self, event_type: str, intensity: float = 1.0) -> Dict[str, float]:
         """根据事件更新情绪状态
-        
+
         Args:
             event_type: 事件类型
             intensity: 事件强度 (0.0 到 1.0)
-        
+
         Returns:
             包含valence和arousal的字典
-        
+
         Raises:
             ValueError: 当事件类型无效时
         """
@@ -83,29 +86,59 @@ class EmotionEngine:
         if emotion_delta is None:
             logger.debug(f"未知事件类型: {event_type}，使用默认值")
             emotion_delta = {"valence_delta": 0.0, "arousal_delta": 0.1}
-        
+
         # 应用强度因子
         valence_change = emotion_delta["valence_delta"] * intensity
         arousal_change = emotion_delta["arousal_delta"] * intensity
-        
+
         # 更新情绪
         old_valence = self._valence
         old_arousal = self._arousal
-        
+
         self._valence = max(-1.0, min(1.0, self._valence + valence_change))
         self._arousal = max(0.0, min(1.0, self._arousal + arousal_change))
-        
+
         old_emotion = self._valence_arousal_to_emotion(old_valence, old_arousal)
         new_emotion = self._get_current_emotion()
-        
+
+        # 检测情绪转换
+        emotion_switched = old_emotion != new_emotion
+        if emotion_switched:
+            logger.info(f"🎭 情绪转换: {old_emotion} → {new_emotion}")
+
+        # 记录历史
+        self._emotion_history.append({
+            "emotion": new_emotion,
+            "valence": round(self._valence, 3),
+            "arousal": round(self._arousal, 3),
+            "event": event_type,
+            "intensity": intensity,
+            "timestamp": datetime.now().isoformat(),
+            "switched": emotion_switched
+        })
+
+        # 限制历史记录
+        if len(self._emotion_history) > 200:
+            self._emotion_history = self._emotion_history[-100:]
+
+        # 计算情绪稳定性（最近 10 次转换中相同情绪的比例）
+        recent_switches = [h for h in self._emotion_history[-20:] if h.get("switched")]
+        if len(recent_switches) > 0:
+            self._emotion_stability = 1.0 - (len(recent_switches) / 20.0)
+        else:
+            self._emotion_stability = min(1.0, self._emotion_stability + 0.05)
+
+        self._last_emotion = new_emotion
+
         logger.info(f"情绪更新: {event_type} | {old_emotion} -> {new_emotion}")
         logger.debug(f"Valence: {old_valence:.2f} -> {self._valence:.2f}")
         logger.debug(f"Arousal: {old_arousal:.2f} -> {self._arousal:.2f}")
-        
+
         return {
             "valence": self._valence,
             "arousal": self._arousal,
-            "emotion": new_emotion
+            "emotion": new_emotion,
+            "switched": emotion_switched
         }
     
     def decay(self, rate: Optional[float] = None) -> Dict[str, float]:
@@ -132,7 +165,7 @@ class EmotionEngine:
     
     def get_state(self) -> Dict[str, Any]:
         """获取当前情绪状态
-        
+
         Returns:
             情绪状态字典
         """
@@ -140,7 +173,9 @@ class EmotionEngine:
             "valence": self._valence,
             "arousal": self._arousal,
             "emotion": self._get_current_emotion(),
-            "intensity": abs(self._valence - 0.5) * 2  # 0-1强度
+            "intensity": abs(self._valence - 0.5) * 2,  # 0-1强度
+            "stability": self._emotion_stability,
+            "history_length": len(self._emotion_history)
         }
     
     def _get_current_emotion(self) -> str:
@@ -202,7 +237,21 @@ class EmotionEngine:
         """重置情绪到中性状态"""
         self._valence = 0.5
         self._arousal = 0.5
+        self._emotion_history.clear()
+        self._last_emotion = ""
+        self._emotion_stability = 1.0
         logger.info("情绪已重置为中性")
+
+    def get_emotion_history(self, count: int = 10) -> list:
+        """获取最近的情绪历史
+
+        Args:
+            count: 返回记录数
+
+        Returns:
+            情绪历史记录列表
+        """
+        return self._emotion_history[-count:]
     
     def get_stats(self) -> Dict[str, Any]:
         """获取情绪统计信息
