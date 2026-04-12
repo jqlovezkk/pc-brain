@@ -1,0 +1,96 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+*.whl
+
+# 虚拟环境
+.venv/
+venv/
+env/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 操作系统
+.DS_Store
+Thumbs.db
+ehthumbs.db
+
+# 数据文件（经常更新）
+data/*.json
+data/*.log
+data/*.db
+data/*.sqlite
+data/*.pkl
+data/memory.json
+data/state.json
+data/pc_brain.log
+
+# 模型文件（大文件）
+models/
+*.onnx
+*.pth
+*.bin
+*.pt
+
+# 临时文件
+*.tmp
+*.bak
+*.cache
+temp_*
+temp/
+
+# 敏感信息
+.env
+.env.local
+.env.production
+*.key
+*.pem
+config/secrets.yaml
+config/secrets.json
+config/*_key.txt
+
+# 照片和媒体（可选）
+photos/
+*.jpg
+*.png
+*.mp3
+*.mp4
+*.wav
+temp_*.mp3
+
+# 测试
+.pytest_cache/
+.coverage
+htmlcov/
+test_data/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# 编译文件
+*.c
+*.cpp
+*.h
+*.o
+*.so
+*.dylib
+*.dll
+*.exp
+*.lib
+
+# 特定于PC Brain
+*.log.*
+*.json.*
+data/backups/

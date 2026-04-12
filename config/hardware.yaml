@@ -1,0 +1,60 @@
+# PC Brain 硬件配置文件
+
+# 串口配置 (Maixduino)
+serial:
+  port: COM5
+  baudrate: 115200
+  timeout: 1
+
+# 摄像头配置
+camera:
+  index: 0
+  width: 1920
+  height: 1080
+  fps: 30
+
+# 双目摄像头配置 (如适用)
+stereo_camera:
+  index: 0
+  total_width: 3840  # 双目拼接总宽度
+  height: 1080
+  focal_length_px: 1013
+  baseline_mm: 65
+
+# 传感器配置
+sensors:
+  - id: maixduino
+    type: serial
+    serial:
+      port: COM5
+      baudrate: 115200
+
+# GPIO配置 (树莓派/香橙派)
+gpio:
+  available: false  # Windows上不可用，Linux上设为true
+  pins:
+    led: 18
+    button: 23
+    ultrasonic_trigger: 24
+    ultrasonic_echo: 25
+
+# STT配置
+stt:
+  primary: sherpa_onnx
+  sherpa_model_path: models/sherpa-onnx-sense-voice
+  threads: 2
+  # whisper_model: base  # 备选方案
+
+# TTS配置
+tts:
+  primary: edge_tts
+  voice: zh-CN-XiaoxiaoNeural
+  rate: "+10%"
+  kokoro_model: models/kokoro-v1.1_zh.pth
+
+# AI识别配置
+ai:
+  api_key: "sk-83ae83da610c48849a7d2cbfef23224c"
+  model: "qwen-plus"  # 使用 qwen-plus（文本对话模型）
+  # model: "qwen-turbo"  # 备选：更快的模型
+  # model: "qwen-vl-plus"  # 视觉语言模型（需要图像输入）
